@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>App Store Region Viewer</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --surface: #f5f5f7;
+      --border: rgba(0, 0, 0, 0.09);
+      --text: #1d1d1f;
+      --muted: #6e6e73;
+      --accent: #0071e3;
+      --accent-hover: #0077ed;
+      --green: #16a34a;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #161618;
+        --surface: #232326;
+        --border: rgba(255, 255, 255, 0.1);
+        --text: #f5f5f7;
+        --muted: #a1a1a6;
+        --accent: #2997ff;
+        --accent-hover: #4aa8ff;
+        --green: #34d399;
+      }
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      width: 340px;
+      padding: 16px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .brand img {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+    }
+    .brand-title {
+      font-weight: 650;
+      font-size: 14px;
+      letter-spacing: -0.01em;
+    }
+    .brand-sub {
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .status-dot {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(22, 163, 74, 0.14);
+      color: var(--green);
+    }
+    .status-dot.off {
+      background: var(--surface);
+      color: var(--muted);
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      margin-bottom: 12px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .row + .row {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+    .label {
+      font-weight: 550;
+      font-size: 13px;
+    }
+    .hint {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    /* iOS style toggle */
+    .switch {
+      position: relative;
+      width: 40px;
+      height: 24px;
+      flex-shrink: 0;
+    }
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .slider {
+      position: absolute;
+      inset: 0;
+      cursor: pointer;
+      background: rgba(120, 120, 128, 0.32);
+      border-radius: 999px;
+      transition: 0.2s ease;
+    }
+    .slider::before {
+      content: "";
+      position: absolute;
+      height: 20px;
+      width: 20px;
+      left: 2px;
+      top: 2px;
+      background: #fff;
+      border-radius: 50%;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+      transition: 0.2s ease;
+    }
+    .switch input:checked + .slider {
+      background: var(--green);
+    }
+    .switch input:checked + .slider::before {
+      transform: translateX(16px);
+    }
+    select, input[type="text"] {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 9px;
+      font-size: 12.5px;
+      font-family: inherit;
+      outline: none;
+    }
+    select:focus, input[type="text"]:focus {
+      border-color: var(--accent);
+    }
+    .search-box {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .search-row {
+      display: flex;
+      gap: 6px;
+    }
+    .search-row input {
+      flex: 1;
+      min-width: 0;
+    }
+    .search-row select {
+      width: 105px;
+      flex-shrink: 0;
+    }
+    button.primary {
+      width: 100%;
+      padding: 8px 12px;
+      border: none;
+      border-radius: 9px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    button.primary:hover {
+      background: var(--accent-hover);
+    }
+    button.ghost {
+      width: 100%;
+      margin-top: 8px;
+      padding: 7px 10px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: transparent;
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button.ghost:hover {
+      background: var(--surface);
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">
+      <img src="icons/icon48.png" alt="icon" />
+      <div>
+        <div class="brand-title">App Store 跨区直达</div>
+        <div class="brand-sub">点哪区看哪区，不再跳回中国区</div>
+      </div>
+    </div>
+    <span id="statusBadge" class="status-dot">● 已开启</span>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div>
+        <div class="label">自动拦截防跳区</div>
+        <div class="hint">点击 apps.apple.com 链接自动按原地区打开</div>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="enabledToggle" checked />
+        <span class="slider"></span>
+      </label>
+    </div>
+
+    <div class="row">
+      <div>
+        <div class="label">无地区链接默认区</div>
+        <div class="hint">链接不含 /us/ 等代码时使用</div>
+      </div>
+      <select id="defaultCountry"></select>
+    </div>
+  </div>
+
+  <div class="card search-box">
+    <div class="label">快速直达 / 跨区搜索</div>
+    <div class="search-row">
+      <input type="text" id="quickInput" placeholder="粘贴链接、App ID 或关键词…" />
+      <select id="quickCountry"></select>
+    </div>
+    <button id="openBtn" class="primary">打开对应地区页面</button>
+  </div>
+
+  <button id="openHomeBtn" class="ghost">打开独立跨区浏览页</button>
+
+  <script src="regions.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

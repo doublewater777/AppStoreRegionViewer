@@ -1,0 +1,50 @@
+{
+  "manifest_version": 3,
+  "name": "App Store Region Viewer",
+  "short_name": "AppStoreRegion",
+  "version": "1.0.0",
+  "description": "点击什么地区的 App Store 链接就显示什么地区，阻止强制跳回中国区；支持一键切换全球 25+ 地区、高清截图预览、评论筛选与跨区搜索。",
+  "permissions": [
+    "declarativeNetRequest",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://apps.apple.com/*",
+    "http://apps.apple.com/*",
+    "https://itunes.apple.com/*",
+    "http://itunes.apple.com/*",
+    "https://*.mzstatic.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "App Store Region Viewer",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "viewer.html",
+        "viewer.css",
+        "viewer.js",
+        "regions.js",
+        "icons/*"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ]
+}
