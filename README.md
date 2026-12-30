@@ -1,6 +1,16 @@
 # App Store Region Viewer（App Store 跨区直达）
 
-一个轻量级 Chrome / Edge（Manifest V3）浏览器扩展：**点击什么地区的 App Store 链接，就显示什么地区**，防止在中国大陆直连环境下被苹果 CDN（`302 → /cn`）强制踢回中国区。
+一个轻量级 **在线网页 + Chrome / Edge（Manifest V3）浏览器扩展**：**点击什么地区的 App Store 链接，就显示什么地区**，防止在中国大陆直连环境下被苹果 CDN（`302 → /cn`）强制踢回中国区。
+
+## ⚡ 免插件在线网页版（改前缀直达，手机/电脑通用）
+
+- **在线地址**：https://appstore-region.panyang20020203.workers.dev
+- **玩法 1（前面加前缀）**：在任意 Apple 链接前面加上本站前缀
+  `https://appstore-region.panyang20020203.workers.dev/https://apps.apple.com/us/app/id6779983641`
+- **玩法 2（直接替换域名）**：把 `apps.apple.com` 换成本站域名
+  `https://appstore-region.panyang20020203.workers.dev/us/app/id6779983641`
+
+网页版服务端代码位于 [`web/`](./web)，可一键部署到自己的 Cloudflare Workers 免费额度（每天 10 万次请求）。
 
 ## 核心特性（v1.1.0）
 
