@@ -1,7 +1,15 @@
 (function () {
-  const { REGIONS, getRegion, parseAppStoreInput } = window.ASRVRegions;
+  const {
+    REGIONS,
+    COMPARE_REGION_CODES,
+    FALLBACK_FX_USD,
+    getRegion,
+    parseAppStoreInput
+  } = window.ASRVRegions;
 
   const PROBE_REGIONS = ['us', 'cn', 'hk', 'tw', 'jp', 'kr', 'gb'];
+  const FX_CACHE_KEY = 'asrv_fx_usd_v1';
+  const FX_TTL_MS = 12 * 60 * 60 * 1000;
 
   const regionSelect = document.getElementById('regionSelect');
   const quickChipsEl = document.getElementById('quickChips');
@@ -29,11 +37,15 @@
     bundleId: null,
     q: null,
     availability: {}, // { cc: { available: bool, price: str } }
+    displayCurrency: 'CNY', // 'CNY' | 'USD'
+    fxRates: { ...FALLBACK_FX_USD },
+    fxLive: false,
     currentShots: [],
     lbIndex: 0
   };
 
   let activeProbeToken = 0;
+  let activeCompareToken = 0;
   let toastTimer = null;
 
   function showToast(msg) {
@@ -110,7 +122,6 @@
 
   function upgradeScreenshotUrl(url) {
     if (!url) return url;
-    // Upgrade low-res thumbnails like 320x480bb.jpg or 392x696bb.jpg to sharp 600w
     const idx = url.lastIndexOf('/');
     if (idx === -1) return url;
     return url.slice(0, idx + 1) + '600x0w.jpg';
@@ -119,6 +130,110 @@
   function starsText(rating) {
     const n = Math.round(Number(rating) || 0);
     return '★'.repeat(Math.max(0, Math.min(5, n))) + '☆'.repeat(Math.max(0, 5 - Math.min(5, n)));
+  }
+
+  // FX Rate helpers (1 USD = rates[code])
+  async function loadFxRates() {
+    try {
+      if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+        const cached = await chrome.storage.local.get(FX_CACHE_KEY);
+        const entry = cached?.[FX_CACHE_KEY];
+        if (entry && entry.rates && Date.now() - entry.ts < FX_TTL_MS) {
+          state.fxRates = { ...FALLBACK_FX_USD, ...entry.rates };
+          state.fxLive = true;
+          return;
+        }
+      }
+      const res = await fetch('https://open.er-api.com/v6/latest/USD');
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.result === 'success' && data.rates) {
+          state.fxRates = { ...FALLBACK_FX_USD, ...data.rates };
+          state.fxLive = true;
+          if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+            chrome.storage.local.set({
+              [FX_CACHE_KEY]: { ts: Date.now(), rates: data.rates }
+            });
+          }
+        }
+      }
+    } catch (_) {
+      // Keep fallback FX rates
+    }
+  }
+
+  function convertCurrency(amount, fromCurrency, toCurrency) {
+    if (amount === null || amount === undefined || Number.isNaN(Number(amount))) return null;
+    const num = Number(amount);
+    if (num === 0) return 0;
+    const fromRate = state.fxRates[fromCurrency] || FALLBACK_FX_USD[fromCurrency];
+    const toRate = state.fxRates[toCurrency] || FALLBACK_FX_USD[toCurrency];
+    if (!fromRate || !toRate) return null;
+    return (num / fromRate) * toRate;
+  }
+
+  function formatConverted(amount, fromCurrency, targetCurrency) {
+    const val = convertCurrency(amount, fromCurrency, targetCurrency);
+    if (val === null) return '—';
+    if (val === 0) return targetCurrency === 'CNY' ? '免费' : 'Free';
+    const sym = targetCurrency === 'CNY' ? '¥' : '$';
+    return `${sym}${val.toFixed(val >= 100 ? 0 : 2)}`;
+  }
+
+  function parseBuyParams(buyParams) {
+    const p = new URLSearchParams(buyParams || '');
+    const rawPrice = p.get('price');
+    return {
+      priceNum: rawPrice !== null && /^\d+$/.test(rawPrice) ? Number(rawPrice) / 1000 : null,
+      salableAdamId: p.get('salableAdamId') || '',
+      offerName: p.get('offerName') || ''
+    };
+  }
+
+  function classifyIap(name, offerName) {
+    const s = `${name || ''} ${offerName || ''}`.toLowerCase();
+    if (/lifetime|forever|permanent|终身|永久|买断/.test(s)) {
+      return { key: 'lifetime', label: '终身买断', months: null };
+    }
+    if (/year|annual|12m|1y|年|年間/.test(s)) {
+      return { key: 'yearly', label: '年订', months: 12 };
+    }
+    if (/quarter|3m|季度|3个月/.test(s)) {
+      return { key: 'monthly', label: '季订', months: 3 };
+    }
+    if (/month|1m|月|ヶ月/.test(s)) {
+      return { key: 'monthly', label: '月订', months: 1 };
+    }
+    if (/week|1w|7d|周|週/.test(s)) {
+      return { key: 'weekly', label: '周订', months: 1 / 4.33 };
+    }
+    if (/credit|coin|gem|pack|point|bundle|积分|金币|次数/.test(s)) {
+      return { key: 'consumable', label: '一次性/额度包', months: null };
+    }
+    return { key: 'other', label: '内购项目', months: null };
+  }
+
+  function normalizeAddOns(rawAddOns, currency) {
+    if (!Array.isArray(rawAddOns)) return [];
+    const seen = new Set();
+    const list = [];
+    for (const a of rawAddOns) {
+      const bp = parseBuyParams(a.buyParams);
+      const dedupeKey = bp.salableAdamId || `${a.name}|${a.price}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      const kind = classifyIap(a.name, bp.offerName);
+      list.push({
+        name: a.name || '未命名内购',
+        priceFormatted: a.price || '—',
+        priceNum: bp.priceNum,
+        currency,
+        salableAdamId: bp.salableAdamId,
+        offerName: bp.offerName,
+        kind
+      });
+    }
+    return list;
   }
 
   function populateRegionSelect(currentCode) {
@@ -138,7 +253,6 @@
   function renderQuickChips() {
     quickChipsEl.innerHTML = '';
     const quickList = REGIONS.filter((r) => r.quick);
-    // If current region isn't in quick list, prepend it
     const activeInQuick = quickList.some((r) => r.code === state.country);
     const chips = activeInQuick ? quickList : [getRegion(state.country), ...quickList];
 
@@ -153,7 +267,7 @@
         children.push(el('span', { class: 'avail-dot' }));
       }
       children.push(`${r.flag} ${r.code.toUpperCase()}`);
-      if (availInfo && availInfo.available && availInfo.price && availInfo.price !== 'Free') {
+      if (availInfo && availInfo.available && availInfo.price && availInfo.price !== 'Free' && availInfo.price !== '免费') {
         children.push(` · ${availInfo.price}`);
       }
 
@@ -216,8 +330,10 @@
     });
   }
 
-  async function fetchJson(url) {
-    const res = await fetch(url, { cache: 'no-store' });
+  async function fetchJson(url, headers) {
+    const opts = { cache: 'no-store' };
+    if (headers) opts.headers = headers;
+    const res = await fetch(url, opts);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
   }
@@ -227,6 +343,57 @@
       `https://itunes.apple.com/lookup?id=${encodeURIComponent(id)}&country=${encodeURIComponent(country)}`
     );
     return (data.results || []).find((r) => r.wrapperType === 'software' || r.kind === 'software') || data.results?.[0] || null;
+  }
+
+  // Official Apple storefront JSON via X-Apple-Store-Front (returns IAP tiers, subtitle, versionHistory, no 302!)
+  async function fetchStorefrontRichData(id, country) {
+    const reg = getRegion(country);
+    if (!reg.storefrontId) return null;
+    try {
+      const data = await fetchJson(
+        `https://apps.apple.com/${encodeURIComponent(reg.code)}/app/id${encodeURIComponent(id)}`,
+        { 'X-Apple-Store-Front': `${reg.storefrontId},29` }
+      );
+      const spApp = data?.storePlatformData?.['product-dv']?.results?.[String(id)] || null;
+      const pageData = data?.pageData || {};
+      const offer = spApp?.offers?.[0] || null;
+      const currency = offer?.currencyCode || reg.currency || 'USD';
+      const addOns = normalizeAddOns(pageData.addOns, currency);
+      return {
+        country: reg.code,
+        currency,
+        appPriceNum: offer?.price !== undefined ? Number(offer.price) : null,
+        appPriceFormatted: offer?.priceFormatted || null,
+        subtitle: spApp?.subtitle || null,
+        promotionalText: spApp?.promotionalText || null,
+        hasInAppPurchases: Boolean(spApp?.hasInAppPurchases || addOns.length),
+        addOns,
+        versionHistory: Array.isArray(pageData.versionHistory) ? pageData.versionHistory : []
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function fetchRatingHistogram(id, country) {
+    const reg = getRegion(country);
+    if (!reg.storefrontId) return null;
+    try {
+      const data = await fetchJson(
+        `https://itunes.apple.com/${encodeURIComponent(reg.code)}/customer-reviews/id${encodeURIComponent(id)}?displayable-kind=11`,
+        { 'X-Apple-Store-Front': `${reg.storefrontId},29` }
+      );
+      if (Array.isArray(data?.ratingCountList) && data.ratingCountList.length === 5) {
+        return {
+          counts: data.ratingCountList, // [1★, 2★, 3★, 4★, 5★]
+          average: data.ratingAverage,
+          total: data.ratingCountList.reduce((a, b) => a + b, 0)
+        };
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
   }
 
   async function lookupBundle(bundleId, country) {
@@ -356,10 +523,10 @@
     contentRoot.innerHTML = '';
 
     const samples = [
-      { label: '🇺🇸 Photogenik (id6779983641)', country: 'us', id: '6779983641' },
+      { label: '🇺🇸 Photogenik (订阅比价示例)', country: 'us', id: '6779983641' },
+      { label: '🇺🇸 Things 3 (付费买断比价示例)', country: 'us', id: '904237743' },
       { label: '🇺🇸 ChatGPT (id6448311069)', country: 'us', id: '6448311069' },
-      { label: '🇯🇵 日区搜索「カメラ」', country: 'jp', q: 'カメラ' },
-      { label: '🇭🇰 港区搜索「AI」', country: 'hk', q: 'AI' }
+      { label: '🇯🇵 日区搜索「カメラ」', country: 'jp', q: 'カメラ' }
     ];
 
     const card = el('div', { class: 'card home-card' }, [
@@ -367,7 +534,7 @@
       el('div', { class: 'notice-title', text: 'App Store 跨区直达已就绪' }),
       el('p', {
         class: 'notice-desc',
-        text: '以后在浏览器里点击任何 apps.apple.com 链接，都会自动保留原链接的国家/地区，不再被苹果强制跳回中国区。你也可以直接在上方输入框粘贴链接、App ID 或关键词跨区查看。'
+        text: '点击任何 apps.apple.com 链接都会自动保留原地区，不再跳回中国区；支持查看完整内购订阅档位、各区实时汇率比价、高清截图与评论筛选。'
       }),
       el(
         'div',
@@ -438,18 +605,308 @@
     contentRoot.appendChild(card);
   }
 
-  function renderAppDetail(app, country, reviews) {
+  // Render Multi-Region Price Comparison Card (App download price + every IAP SKU across 11 regions)
+  function buildMultiRegionCompareCard(app, country, currentRich) {
+    const card = el('section', { class: 'card' });
+    const addOns = currentRich?.addOns || [];
+
+    // Default target: if app is paid (>0), compare app price first; otherwise if IAPs exist, pick first yearly/monthly IAP
+    let defaultKey = '__APP__';
+    if ((!app.price || Number(app.price) === 0) && addOns.length > 0) {
+      const preferred =
+        addOns.find((a) => a.kind.key === 'yearly') ||
+        addOns.find((a) => a.kind.key === 'monthly') ||
+        addOns[0];
+      defaultKey = preferred.salableAdamId || preferred.offerName || preferred.name;
+    }
+
+    let selectedKey = defaultKey;
+    let compareRows = null; // Array of { code, available, appPriceNum, appPriceFormatted, currency, addOns }
+
+    const itemSelect = el('select', { class: 'compare-select', 'aria-label': '选择对比项目' });
+    itemSelect.appendChild(
+      el('option', {
+        value: '__APP__',
+        text: `📱 App 本体下载价 (${app.formattedPrice || 'Free'})`
+      })
+    );
+    for (const a of addOns) {
+      const val = a.salableAdamId || a.offerName || a.name;
+      const opt = el('option', {
+        value: val,
+        text: `💎 ${a.name} (${a.priceFormatted})`
+      });
+      if (val === selectedKey) opt.selected = true;
+      itemSelect.appendChild(opt);
+    }
+
+    const cnyBtn = el('button', {
+      type: 'button',
+      class: `chip${state.displayCurrency === 'CNY' ? ' active' : ''}`,
+      text: '折合 ¥ CNY',
+      onClick: () => {
+        state.displayCurrency = 'CNY';
+        cnyBtn.classList.add('active');
+        usdBtn.classList.remove('active');
+        drawTable();
+      }
+    });
+    const usdBtn = el('button', {
+      type: 'button',
+      class: `chip${state.displayCurrency === 'USD' ? ' active' : ''}`,
+      text: '折合 $ USD',
+      onClick: () => {
+        state.displayCurrency = 'USD';
+        usdBtn.classList.add('active');
+        cnyBtn.classList.remove('active');
+        drawTable();
+      }
+    });
+
+    const tableWrap = el('div', { class: 'compare-table-wrap' });
+    const fxNote = el('div', { class: 'fx-note' });
+
+    function findMatchingAddon(rowAddOns, key) {
+      if (!Array.isArray(rowAddOns) || !rowAddOns.length) return null;
+      return (
+        rowAddOns.find((x) => x.salableAdamId && x.salableAdamId === key) ||
+        rowAddOns.find((x) => x.offerName && x.offerName === key) ||
+        rowAddOns.find((x) => x.name === key) ||
+        null
+      );
+    }
+
+    function drawTable() {
+      tableWrap.innerHTML = '';
+      if (!compareRows) {
+        tableWrap.appendChild(el('div', { class: 'muted', style: 'padding: 16px 0;', text: '正在并发拉取 11 个主流及低价地区实时定价…' }));
+        return;
+      }
+
+      const targetCur = state.displayCurrency;
+      const items = compareRows.map((row) => {
+        const reg = getRegion(row.code);
+        if (!row.available) {
+          return { ...row, reg, found: false, localStr: '未上架', localNum: null, converted: null };
+        }
+        if (selectedKey === '__APP__') {
+          const conv = convertCurrency(row.appPriceNum, row.currency, targetCur);
+          return {
+            ...row,
+            reg,
+            found: true,
+            localStr: row.appPriceFormatted || (row.appPriceNum === 0 ? 'Free' : String(row.appPriceNum)),
+            localNum: row.appPriceNum,
+            converted: conv
+          };
+        }
+        const matched = findMatchingAddon(row.addOns, selectedKey);
+        if (!matched) {
+          return { ...row, reg, found: true, missingSku: true, localStr: '该档位未提供', localNum: null, converted: null };
+        }
+        const conv = convertCurrency(matched.priceNum, row.currency, targetCur);
+        return {
+          ...row,
+          reg,
+          found: true,
+          localStr: matched.priceFormatted,
+          localNum: matched.priceNum,
+          converted: conv
+        };
+      });
+
+      const priced = items.filter((x) => x.found && !x.missingSku && x.converted !== null && x.converted > 0);
+      const minVal = priced.length ? Math.min(...priced.map((x) => x.converted)) : null;
+      const usItem = items.find((x) => x.code === 'us' && x.converted !== null && x.converted > 0);
+      const baseVal = usItem ? usItem.converted : priced.length ? Math.max(...priced.map((x) => x.converted)) : null;
+
+      // Sort: priced ascending -> free -> missing SKU -> unavailable
+      items.sort((a, b) => {
+        const rank = (x) => {
+          if (!x.found) return 3;
+          if (x.missingSku || x.converted === null) return 2;
+          return 1;
+        };
+        if (rank(a) !== rank(b)) return rank(a) - rank(b);
+        if (a.converted !== null && b.converted !== null) return a.converted - b.converted;
+        return 0;
+      });
+
+      const sym = targetCur === 'CNY' ? '¥' : '$';
+      const tbody = el('tbody');
+      for (const item of items) {
+        const rowClass = [
+          item.found ? 'clickable-row' : 'missing-row',
+          item.code === country ? 'current-row' : ''
+        ]
+          .filter(Boolean)
+          .join(' ');
+
+        let diffNode = el('span', { class: 'deal-pill neutral', text: '—' });
+        if (!item.found) {
+          diffNode = el('span', { class: 'deal-pill neutral', text: '未上架' });
+        } else if (item.converted === 0) {
+          diffNode = el('span', { class: 'deal-pill best', text: '免费' });
+        } else if (item.converted !== null && minVal !== null) {
+          const isBest = Math.abs(item.converted - minVal) < 0.01;
+          if (isBest && baseVal && baseVal > minVal) {
+            const savePct = Math.round(((baseVal - minVal) / baseVal) * 100);
+            diffNode = el('span', {
+              class: 'deal-pill best',
+              text: savePct >= 3 ? `🏆 最低价 · 比美区省 ${savePct}%` : '🏆 最低价'
+            });
+          } else if (isBest) {
+            diffNode = el('span', { class: 'deal-pill best', text: '🏆 最低价' });
+          } else if (baseVal) {
+            const pct = Math.round(((item.converted - baseVal) / baseVal) * 100);
+            if (pct <= -3) {
+              diffNode = el('span', { class: 'deal-pill best', text: `比美区省 ${Math.abs(pct)}%` });
+            } else if (pct >= 3) {
+              diffNode = el('span', { class: 'deal-pill high', text: `比美区贵 ${pct}%` });
+            } else {
+              diffNode = el('span', { class: 'deal-pill neutral', text: '与美区持平' });
+            }
+          }
+        }
+
+        const tr = el(
+          'tr',
+          {
+            class: rowClass,
+            title: item.found ? `点击切换到 ${item.reg.name} (${item.code.toUpperCase()})` : `${item.reg.name}未上架`,
+            onClick: item.found ? () => switchRegion(item.code) : null
+          },
+          [
+            el('td', {
+              text: `${item.reg.flag} ${item.reg.name} (${item.code.toUpperCase()})${item.code === country ? ' · 当前' : ''}`
+            }),
+            el('td', { text: item.localStr }),
+            el('td', {
+              text:
+                item.converted === null
+                  ? '—'
+                  : item.converted === 0
+                    ? targetCur === 'CNY'
+                      ? '免费'
+                      : 'Free'
+                    : `${sym}${item.converted.toFixed(item.converted >= 100 ? 0 : 2)}`,
+              style: 'font-weight: 700;'
+            }),
+            el('td', {}, diffNode)
+          ]
+        );
+        tbody.appendChild(tr);
+      }
+
+      const table = el('table', { class: 'compare-table' }, [
+        el('thead', {}, [
+          el('tr', {}, [
+            el('th', { text: '国家 / 地区' }),
+            el('th', { text: '当地标价' }),
+            el('th', { text: `折合 ${targetCur}` }),
+            el('th', { text: '对比结果（点击行可切换地区）' })
+          ])
+        ]),
+        tbody
+      ]);
+      tableWrap.appendChild(table);
+      fxNote.textContent = state.fxLive
+        ? '汇率来源：open.er-api.com 实时中间价（仅供参考，实际扣款以发卡行与 Apple 税率为准）'
+        : '当前使用内置参考汇率（实时汇率不可达时自动降级，仅供参考）';
+    }
+
+    itemSelect.addEventListener('change', () => {
+      selectedKey = itemSelect.value;
+      drawTable();
+    });
+
+    card.appendChild(
+      el('div', { class: 'section-head' }, [
+        el('h2', { class: 'section-title', text: '🌏 各区价格横向对比' }),
+        el('div', { class: 'compare-controls' }, [itemSelect, cnyBtn, usdBtn])
+      ])
+    );
+    card.appendChild(tableWrap);
+    card.appendChild(fxNote);
+
+    drawTable();
+
+    // Fetch all compare regions concurrently
+    const token = ++activeCompareToken;
+    const regionList = Array.from(new Set([country, ...COMPARE_REGION_CODES]));
+    Promise.all(
+      regionList.map(async (cc) => {
+        if (cc === country && currentRich) {
+          return {
+            code: cc,
+            available: true,
+            currency: currentRich.currency || app.currency || getRegion(cc).currency,
+            appPriceNum: app.price !== undefined ? Number(app.price) : currentRich.appPriceNum,
+            appPriceFormatted: app.formattedPrice || currentRich.appPriceFormatted,
+            addOns: currentRich.addOns || []
+          };
+        }
+        try {
+          const [rich, lookup] = await Promise.all([
+            fetchStorefrontRichData(app.trackId, cc),
+            lookupApp(app.trackId, cc).catch(() => null)
+          ]);
+          if (!rich && !lookup) return { code: cc, available: false };
+          const reg = getRegion(cc);
+          return {
+            code: cc,
+            available: true,
+            currency: lookup?.currency || rich?.currency || reg.currency,
+            appPriceNum:
+              lookup?.price !== undefined
+                ? Number(lookup.price)
+                : rich?.appPriceNum !== undefined
+                  ? rich.appPriceNum
+                  : 0,
+            appPriceFormatted: lookup?.formattedPrice || rich?.appPriceFormatted || 'Free',
+            addOns: rich?.addOns || []
+          };
+        } catch (_) {
+          return { code: cc, available: false };
+        }
+      })
+    ).then((rows) => {
+      if (token !== activeCompareToken) return;
+      compareRows = rows;
+      // If current region had no rich addOns (e.g. unsupported storefront), hydrate options from US if available
+      if (addOns.length === 0) {
+        const donor = rows.find((x) => x.available && x.addOns && x.addOns.length > 0);
+        if (donor) {
+          for (const a of donor.addOns) {
+            const val = a.salableAdamId || a.offerName || a.name;
+            itemSelect.appendChild(el('option', { value: val, text: `💎 ${a.name}` }));
+          }
+        }
+      }
+      drawTable();
+    });
+
+    return card;
+  }
+
+  function renderAppDetail(app, country, reviews, richData, histogram) {
     const r = getRegion(country);
     document.title = `${app.trackName} — ${r.flag} ${r.name} App Store`;
     contentRoot.innerHTML = '';
 
     const originalRegionUrl = `https://apps.apple.com/${country}/app/id${app.trackId}`;
     const bypassUrl = `${originalRegionUrl}?__bypass_region_viewer=1`;
+    const currency = app.currency || richData?.currency || r.currency || 'USD';
 
     // 1. Hero Card
     const iconUrl = app.artworkUrl512 || app.artworkUrl100 || app.artworkUrl60;
     const ratingVal = app.averageUserRating ? Number(app.averageUserRating).toFixed(2) : '暂无';
     const ratingCnt = app.userRatingCount ? Number(app.userRatingCount).toLocaleString() : '0';
+
+    const priceConverted =
+      app.price > 0 && currency !== 'CNY'
+        ? ` (≈ ${formatConverted(app.price, currency, 'CNY')})`
+        : '';
 
     const heroCard = el('section', { class: 'card' }, [
       el('div', { class: 'hero' }, [
@@ -457,11 +914,18 @@
         el('div', { class: 'hero-main' }, [
           el('div', { class: 'hero-badges' }, [
             el('span', { class: 'badge region', text: `${r.flag} ${r.name} (${r.code.toUpperCase()})` }),
-            el('span', { class: 'badge price', text: app.formattedPrice || (app.price === 0 ? 'Free' : `${app.currency} ${app.price}`) }),
+            el('span', {
+              class: 'badge price',
+              text: `${app.formattedPrice || (app.price === 0 ? 'Free' : `${currency} ${app.price}`)}${priceConverted}`
+            }),
+            richData?.hasInAppPurchases
+              ? el('span', { class: 'badge', text: `含内购 (${richData.addOns.length || '有'})` })
+              : null,
             app.primaryGenreName ? el('span', { class: 'badge', text: app.primaryGenreName }) : null,
             app.contentAdvisoryRating ? el('span', { class: 'badge', text: app.contentAdvisoryRating }) : null
           ]),
           el('h1', { class: 'app-title', text: app.trackName }),
+          richData?.subtitle ? el('div', { class: 'app-subtitle', text: richData.subtitle }) : null,
           el('div', {
             class: 'app-dev',
             text: `${app.artistName || app.sellerName || '未知开发者'} ›`,
@@ -512,7 +976,10 @@
         el('div', { class: 'metric' }, [
           el('span', { class: 'metric-label', text: '最新版本' }),
           el('span', { class: 'metric-val', text: app.version ? `v${app.version}` : '—' }),
-          el('span', { class: 'metric-sub', text: `${formatDate(app.currentVersionReleaseDate)} (${formatRelative(app.currentVersionReleaseDate)})` })
+          el('span', {
+            class: 'metric-sub',
+            text: `${formatDate(app.currentVersionReleaseDate)} (${formatRelative(app.currentVersionReleaseDate)})`
+          })
         ]),
         el('div', { class: 'metric' }, [
           el('span', { class: 'metric-label', text: '安装包大小' }),
@@ -536,7 +1003,54 @@
     ]);
     contentRoot.appendChild(heroCard);
 
-    // 2. Screenshots Card
+    // 2. In-App Purchases & Subscriptions Card (current region)
+    if (richData?.addOns?.length) {
+      const iapList = el('div', { class: 'iap-list' });
+      for (const a of richData.addOns) {
+        const cnyStr =
+          a.priceNum !== null && a.currency !== 'CNY'
+            ? `≈ ${formatConverted(a.priceNum, a.currency, 'CNY')}`
+            : a.priceNum !== null && a.currency === 'CNY'
+              ? `≈ ${formatConverted(a.priceNum, 'CNY', 'USD')}`
+              : '';
+        let monthlyEq = '';
+        if (a.priceNum && a.kind.months && a.kind.months !== 1) {
+          const perMonth = a.priceNum / a.kind.months;
+          monthlyEq = `折合 ${formatConverted(perMonth, a.currency, 'CNY')}/月`;
+        }
+
+        iapList.appendChild(
+          el('div', { class: 'iap-item' }, [
+            el('div', { class: 'iap-left' }, [
+              el('div', { class: 'iap-name', text: a.name }),
+              el('div', { class: 'iap-tags' }, [
+                el('span', { class: `tag ${a.kind.key}`, text: a.kind.label }),
+                monthlyEq ? el('span', { class: 'tag', text: monthlyEq }) : null
+              ])
+            ]),
+            el('div', { class: 'iap-right' }, [
+              el('div', { class: 'iap-price', text: a.priceFormatted }),
+              cnyStr ? el('div', { class: 'iap-converted', text: cnyStr }) : null
+            ])
+          ])
+        );
+      }
+
+      contentRoot.appendChild(
+        el('section', { class: 'card' }, [
+          el('div', { class: 'section-head' }, [
+            el('h2', { class: 'section-title', text: `💎 内购与订阅档位（${r.flag} ${r.name} · ${richData.addOns.length} 项）` }),
+            el('span', { class: 'whats-new-meta', text: `结算币种：${currency}` })
+          ]),
+          iapList
+        ])
+      );
+    }
+
+    // 3. Multi-Region Price Comparison Card (App + IAP SKUs)
+    contentRoot.appendChild(buildMultiRegionCompareCard(app, country, richData));
+
+    // 4. Screenshots Card
     const iphoneShots = app.screenshotUrls || [];
     const ipadShots = app.ipadScreenshotUrls || [];
     if (iphoneShots.length || ipadShots.length) {
@@ -596,7 +1110,7 @@
       contentRoot.appendChild(
         el('section', { class: 'card' }, [
           el('div', { class: 'section-head' }, [
-            el('h2', { class: 'section-title', text: `应用截图（点击查看大图）` }),
+            el('h2', { class: 'section-title', text: '应用截图（点击查看大图）' }),
             ...tabs
           ]),
           track
@@ -604,20 +1118,52 @@
       );
     }
 
-    // 3. What's New
-    if (app.releaseNotes) {
-      contentRoot.appendChild(
-        el('section', { class: 'card' }, [
-          el('div', { class: 'section-head' }, [
-            el('h2', { class: 'section-title', text: '新功能 / 更新日志' }),
-            el('span', { class: 'whats-new-meta', text: `版本 ${app.version || '—'} · ${formatDate(app.currentVersionReleaseDate)}` })
-          ]),
-          el('div', { class: 'text-block', text: app.releaseNotes })
-        ])
-      );
+    // 5. What's New & Full Version History
+    const versionHistory = richData?.versionHistory || [];
+    if (app.releaseNotes || versionHistory.length) {
+      const wnChildren = [
+        el('div', { class: 'section-head' }, [
+          el('h2', { class: 'section-title', text: '新功能 / 版本历史' }),
+          el('span', {
+            class: 'whats-new-meta',
+            text: `当前版本 ${app.version || '—'} · ${formatDate(app.currentVersionReleaseDate)}`
+          })
+        ]),
+        el('div', { class: 'text-block', text: app.releaseNotes || versionHistory[0]?.releaseNotes || '—' })
+      ];
+
+      if (versionHistory.length > 1) {
+        const histBox = el('div', { class: 'ver-history', hidden: true });
+        for (const v of versionHistory.slice(1, 20)) {
+          histBox.appendChild(
+            el('div', { class: 'ver-item' }, [
+              el('div', { class: 'ver-head' }, [
+                el('span', { text: `v${v.versionString || '—'}` }),
+                el('span', { class: 'ver-date', text: formatDate(v.releaseDate) })
+              ]),
+              el('div', { class: 'ver-notes', text: v.releaseNotes || '常规更新与问题修复' })
+            ])
+          );
+        }
+        const histToggle = el('button', {
+          type: 'button',
+          class: 'expand-btn',
+          text: `展开历史版本（共 ${versionHistory.length} 条记录）`,
+          onClick: () => {
+            const isHidden = !histBox.hidden;
+            histBox.hidden = isHidden;
+            histToggle.textContent = isHidden
+              ? `展开历史版本（共 ${versionHistory.length} 条记录）`
+              : '收起历史版本';
+          }
+        });
+        wnChildren.push(histToggle, histBox);
+      }
+
+      contentRoot.appendChild(el('section', { class: 'card' }, wnChildren));
     }
 
-    // 4. Description
+    // 6. Description
     if (app.description) {
       const descEl = el('div', { class: 'text-block clamped', text: app.description });
       const toggleBtn = el('button', {
@@ -632,13 +1178,16 @@
       contentRoot.appendChild(
         el('section', { class: 'card' }, [
           el('div', { class: 'section-head' }, [el('h2', { class: 'section-title', text: '应用介绍' })]),
+          richData?.promotionalText
+            ? el('div', { class: 'app-subtitle', style: 'margin-bottom: 10px; font-weight: 550;', text: richData.promotionalText })
+            : null,
           descEl,
           toggleBtn
         ])
       );
     }
 
-    // 5. Reviews (Live RSS for selected region)
+    // 7. Rating Histogram & Customer Reviews
     const reviewsCard = el('section', { class: 'card' });
     let activeFilter = 'all';
     const reviewGrid = el('div', { class: 'review-grid' });
@@ -693,20 +1242,47 @@
     drawReviews();
     reviewsCard.appendChild(
       el('div', { class: 'section-head' }, [
-        el('h2', { class: 'section-title', text: `${r.flag} ${r.name}最新评论` }),
+        el('h2', { class: 'section-title', text: `${r.flag} ${r.name}评分与最新评论` }),
         el('div', { class: 'review-filters' }, filterBtns)
       ])
     );
+
+    if (histogram && histogram.total > 0) {
+      const bars = el('div', { class: 'hist-bars' });
+      for (let star = 5; star >= 1; star--) {
+        const cnt = histogram.counts[star - 1] || 0;
+        const pct = Math.round((cnt / histogram.total) * 100);
+        bars.appendChild(
+          el('div', { class: 'hist-row' }, [
+            el('span', { class: 'hist-label', text: `${star}★` }),
+            el('div', { class: 'hist-track' }, [
+              el('div', { class: 'hist-fill', style: `width: ${pct}%` })
+            ]),
+            el('span', { class: 'hist-count', text: `${cnt.toLocaleString()}` })
+          ])
+        );
+      }
+      reviewsCard.appendChild(
+        el('div', { class: 'histogram' }, [
+          el('div', { class: 'hist-summary' }, [
+            el('div', { class: 'hist-score', text: Number(histogram.average || app.averageUserRating || 0).toFixed(1) }),
+            el('div', { class: 'hist-total', text: `满分 5 分 · ${histogram.total.toLocaleString()} 个评分` })
+          ]),
+          bars
+        ])
+      );
+    }
+
     reviewsCard.appendChild(reviewGrid);
     contentRoot.appendChild(reviewsCard);
 
-    // 6. Info Grid
+    // 8. Info Grid
     const infoPairs = [
       ['开发商 (Seller)', app.sellerName || app.artistName || '—'],
       ['Bundle ID', app.bundleId || '—'],
       ['App ID', String(app.trackId)],
       ['分类', (app.genres || [app.primaryGenreName]).filter(Boolean).join(' · ') || '—'],
-      ['价格 / 币种', `${app.formattedPrice || app.price} (${app.currency || '—'})`],
+      ['价格 / 币种', `${app.formattedPrice || app.price} (${currency})`],
       ['年龄分级', app.contentAdvisoryRating || '—'],
       ['最低系统要求', app.minimumOsVersion ? `iOS ${app.minimumOsVersion}` : '—'],
       ['支持语言', (app.languageCodesISO2A || []).join(', ') || '—'],
@@ -794,19 +1370,20 @@
     if (state.id) {
       omniInput.value = `https://apps.apple.com/${state.country}/app/id${state.id}`;
       const r = getRegion(state.country);
-      setLoading(true, `正在拉取 ${r.flag} ${r.name} (${r.code.toUpperCase()}) 商店数据…`);
+      setLoading(true, `正在拉取 ${r.flag} ${r.name} (${r.code.toUpperCase()}) 商店与内购数据…`);
       try {
-        const [app, reviews] = await Promise.all([
+        const [app, reviews, richData, histogram] = await Promise.all([
           lookupApp(state.id, state.country),
-          fetchReviews(state.id, state.country)
+          fetchReviews(state.id, state.country),
+          fetchStorefrontRichData(state.id, state.country),
+          fetchRatingHistogram(state.id, state.country)
         ]);
         setLoading(false);
 
         if (app) {
-          renderAppDetail(app, state.country, reviews);
+          renderAppDetail(app, state.country, reviews, richData, histogram);
           probeAvailability(state.id, state.country, app);
         } else {
-          // Not in current region: render immediately then fill available regions
           renderAppNotFound(state.id, state.country, state.availability);
           const avail = await probeAvailability(state.id, state.country, null);
           if (avail && state.id) {
@@ -919,6 +1496,7 @@
   });
 
   async function initFromUrl() {
+    await loadFxRates();
     const p = new URLSearchParams(window.location.search);
     let country = (p.get('country') || '').toLowerCase();
 

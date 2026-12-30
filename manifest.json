@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "App Store Region Viewer",
   "short_name": "AppStoreRegion",
-  "version": "1.0.0",
-  "description": "点击什么地区的 App Store 链接就显示什么地区，阻止强制跳回中国区；支持一键切换全球 25+ 地区、高清截图预览、评论筛选与跨区搜索。",
+  "version": "1.1.0",
+  "description": "点击什么地区的 App Store 链接就显示什么地区，阻止强制跳回中国区；支持一键切 29+ 地区、内购订阅档位、各区汇率比价、高清截图、星级分布与评论筛选。",
   "permissions": [
     "declarativeNetRequest",
     "storage",
@@ -14,7 +14,8 @@
     "http://apps.apple.com/*",
     "https://itunes.apple.com/*",
     "http://itunes.apple.com/*",
-    "https://*.mzstatic.com/*"
+    "https://*.mzstatic.com/*",
+    "https://open.er-api.com/*"
   ],
   "background": {
     "service_worker": "background.js"

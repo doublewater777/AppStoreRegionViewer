@@ -1,38 +1,68 @@
-// Supported App Store storefronts & region helpers
+// Supported App Store storefronts, Apple Storefront IDs, currencies & URL parsing helpers
 (function (global) {
   const REGIONS = [
-    { code: 'us', flag: '🇺🇸', name: '美国', en: 'United States', quick: true },
-    { code: 'cn', flag: '🇨🇳', name: '中国大陆', en: 'China Mainland', quick: true },
-    { code: 'hk', flag: '🇭🇰', name: '中国香港', en: 'Hong Kong', quick: true },
-    { code: 'tw', flag: '🇹🇼', name: '中国台湾', en: 'Taiwan', quick: true },
-    { code: 'jp', flag: '🇯🇵', name: '日本', en: 'Japan', quick: true },
-    { code: 'kr', flag: '🇰🇷', name: '韩国', en: 'South Korea', quick: true },
-    { code: 'gb', flag: '🇬🇧', name: '英国', en: 'United Kingdom', quick: true },
-    { code: 'sg', flag: '🇸🇬', name: '新加坡', en: 'Singapore', quick: false },
-    { code: 'ca', flag: '🇨🇦', name: '加拿大', en: 'Canada', quick: false },
-    { code: 'au', flag: '🇦🇺', name: '澳大利亚', en: 'Australia', quick: false },
-    { code: 'de', flag: '🇩🇪', name: '德国', en: 'Germany', quick: false },
-    { code: 'fr', flag: '🇫🇷', name: '法国', en: 'France', quick: false },
-    { code: 'es', flag: '🇪🇸', name: '西班牙', en: 'Spain', quick: false },
-    { code: 'it', flag: '🇮🇹', name: '意大利', en: 'Italy', quick: false },
-    { code: 'nl', flag: '🇳🇱', name: '荷兰', en: 'Netherlands', quick: false },
-    { code: 'se', flag: '🇸🇪', name: '瑞典', en: 'Sweden', quick: false },
-    { code: 'ch', flag: '🇨🇭', name: '瑞士', en: 'Switzerland', quick: false },
-    { code: 'tr', flag: '🇹🇷', name: '土耳其', en: 'Turkey', quick: false },
-    { code: 'in', flag: '🇮🇳', name: '印度', en: 'India', quick: false },
-    { code: 'br', flag: '🇧🇷', name: '巴西', en: 'Brazil', quick: false },
-    { code: 'mx', flag: '🇲🇽', name: '墨西哥', en: 'Mexico', quick: false },
-    { code: 'th', flag: '🇹🇭', name: '泰国', en: 'Thailand', quick: false },
-    { code: 'my', flag: '🇲🇾', name: '马来西亚', en: 'Malaysia', quick: false },
-    { code: 'vn', flag: '🇻🇳', name: '越南', en: 'Vietnam', quick: false },
-    { code: 'id', flag: '🇮🇩', name: '印度尼西亚', en: 'Indonesia', quick: false },
-    { code: 'ph', flag: '🇵🇭', name: '菲律宾', en: 'Philippines', quick: false },
-    { code: 'nz', flag: '🇳🇿', name: '新西兰', en: 'New Zealand', quick: false },
-    { code: 'ae', flag: '🇦🇪', name: '阿联酋', en: 'UAE', quick: false },
-    { code: 'ng', flag: '🇳🇬', name: '尼日利亚', en: 'Nigeria', quick: false }
+    { code: 'us', flag: '🇺🇸', name: '美国', en: 'United States', storefrontId: '143441', currency: 'USD', quick: true, compare: true },
+    { code: 'cn', flag: '🇨🇳', name: '中国大陆', en: 'China Mainland', storefrontId: '143465', currency: 'CNY', quick: true, compare: true },
+    { code: 'hk', flag: '🇭🇰', name: '中国香港', en: 'Hong Kong', storefrontId: '143463', currency: 'HKD', quick: true, compare: true },
+    { code: 'tw', flag: '🇹🇼', name: '中国台湾', en: 'Taiwan', storefrontId: '143470', currency: 'TWD', quick: true, compare: true },
+    { code: 'jp', flag: '🇯🇵', name: '日本', en: 'Japan', storefrontId: '143462', currency: 'JPY', quick: true, compare: true },
+    { code: 'kr', flag: '🇰🇷', name: '韩国', en: 'South Korea', storefrontId: '143466', currency: 'KRW', quick: true, compare: true },
+    { code: 'gb', flag: '🇬🇧', name: '英国', en: 'United Kingdom', storefrontId: '143444', currency: 'GBP', quick: true, compare: true },
+    { code: 'sg', flag: '🇸🇬', name: '新加坡', en: 'Singapore', storefrontId: '143464', currency: 'SGD', quick: false, compare: true },
+    { code: 'ca', flag: '🇨🇦', name: '加拿大', en: 'Canada', storefrontId: '143455', currency: 'CAD', quick: false, compare: false },
+    { code: 'au', flag: '🇦🇺', name: '澳大利亚', en: 'Australia', storefrontId: '143460', currency: 'AUD', quick: false, compare: false },
+    { code: 'de', flag: '🇩🇪', name: '德国', en: 'Germany', storefrontId: '143443', currency: 'EUR', quick: false, compare: false },
+    { code: 'fr', flag: '🇫🇷', name: '法国', en: 'France', storefrontId: '143442', currency: 'EUR', quick: false, compare: false },
+    { code: 'es', flag: '🇪🇸', name: '西班牙', en: 'Spain', storefrontId: '143454', currency: 'EUR', quick: false, compare: false },
+    { code: 'it', flag: '🇮🇹', name: '意大利', en: 'Italy', storefrontId: '143450', currency: 'EUR', quick: false, compare: false },
+    { code: 'nl', flag: '🇳🇱', name: '荷兰', en: 'Netherlands', storefrontId: '143452', currency: 'EUR', quick: false, compare: false },
+    { code: 'se', flag: '🇸🇪', name: '瑞典', en: 'Sweden', storefrontId: '143456', currency: 'SEK', quick: false, compare: false },
+    { code: 'ch', flag: '🇨🇭', name: '瑞士', en: 'Switzerland', storefrontId: '143459', currency: 'CHF', quick: false, compare: false },
+    { code: 'tr', flag: '🇹🇷', name: '土耳其', en: 'Turkey', storefrontId: '143480', currency: 'TRY', quick: false, compare: true },
+    { code: 'in', flag: '🇮🇳', name: '印度', en: 'India', storefrontId: '143467', currency: 'INR', quick: false, compare: true },
+    { code: 'br', flag: '🇧🇷', name: '巴西', en: 'Brazil', storefrontId: '143503', currency: 'BRL', quick: false, compare: false },
+    { code: 'mx', flag: '🇲🇽', name: '墨西哥', en: 'Mexico', storefrontId: '143468', currency: 'MXN', quick: false, compare: false },
+    { code: 'th', flag: '🇹🇭', name: '泰国', en: 'Thailand', storefrontId: '143475', currency: 'THB', quick: false, compare: false },
+    { code: 'my', flag: '🇲🇾', name: '马来西亚', en: 'Malaysia', storefrontId: '143473', currency: 'MYR', quick: false, compare: false },
+    { code: 'vn', flag: '🇻🇳', name: '越南', en: 'Vietnam', storefrontId: '143471', currency: 'VND', quick: false, compare: false },
+    { code: 'id', flag: '🇮🇩', name: '印度尼西亚', en: 'Indonesia', storefrontId: '143476', currency: 'IDR', quick: false, compare: false },
+    { code: 'ph', flag: '🇵🇭', name: '菲律宾', en: 'Philippines', storefrontId: '143474', currency: 'PHP', quick: false, compare: false },
+    { code: 'nz', flag: '🇳🇿', name: '新西兰', en: 'New Zealand', storefrontId: '143461', currency: 'NZD', quick: false, compare: false },
+    { code: 'ae', flag: '🇦🇪', name: '阿联酋', en: 'UAE', storefrontId: '143481', currency: 'AED', quick: false, compare: false },
+    { code: 'ng', flag: '🇳🇬', name: '尼日利亚', en: 'Nigeria', storefrontId: '143561', currency: 'NGN', quick: false, compare: true }
   ];
 
+  // Static fallback FX rates (1 USD = X currency) used if live FX fetch is unavailable
+  const FALLBACK_FX_USD = {
+    USD: 1,
+    CNY: 6.7,
+    HKD: 7.78,
+    TWD: 32.5,
+    JPY: 158,
+    KRW: 1450,
+    GBP: 0.79,
+    SGD: 1.35,
+    CAD: 1.42,
+    AUD: 1.58,
+    EUR: 0.95,
+    SEK: 10.9,
+    CHF: 0.9,
+    TRY: 51.5,
+    INR: 85.5,
+    BRL: 6.0,
+    MXN: 20.2,
+    THB: 34.5,
+    MYR: 4.45,
+    VND: 25400,
+    IDR: 16200,
+    PHP: 58.0,
+    NZD: 1.75,
+    AED: 3.67,
+    NGN: 1550
+  };
+
   const REGION_MAP = Object.fromEntries(REGIONS.map((r) => [r.code, r]));
+  const COMPARE_REGION_CODES = REGIONS.filter((r) => r.compare).map((r) => r.code);
 
   function getRegion(code) {
     const c = (code || 'us').toLowerCase();
@@ -42,7 +72,10 @@
       flag: '🌐',
       name: c.toUpperCase(),
       en: c.toUpperCase(),
-      quick: false
+      storefrontId: null,
+      currency: 'USD',
+      quick: false,
+      compare: false
     };
   }
 
@@ -67,19 +100,14 @@
         const u = new URL(candidate);
         if (/(?:apps|itunes)\.apple\.com$/i.test(u.hostname)) {
           const path = u.pathname;
-          // /{cc}/app/.../id12345
           let m = path.match(/^\/([a-zA-Z]{2})\/app\/(?:[^/]+\/)?id(\d+)/);
           if (m) return { type: 'app', country: m[1].toLowerCase(), id: m[2] };
-          // /app/.../id12345
           m = path.match(/^\/app\/(?:[^/]+\/)?id(\d+)/);
           if (m) return { type: 'app', country: null, id: m[1] };
-          // /{cc}/developer/.../id12345
           m = path.match(/^\/([a-zA-Z]{2})\/developer\/(?:[^/]+\/)?id(\d+)/);
           if (m) return { type: 'developer', country: m[1].toLowerCase(), artistId: m[2] };
-          // /developer/.../id12345
           m = path.match(/^\/developer\/(?:[^/]+\/)?id(\d+)/);
           if (m) return { type: 'developer', country: null, artistId: m[1] };
-          // Query ?id=12345
           const qid = u.searchParams.get('id');
           if (qid && /^\d+$/.test(qid)) {
             const cc = (path.match(/^\/([a-zA-Z]{2})\//) || [])[1];
@@ -89,18 +117,18 @@
       } catch (_) {}
     }
 
-    // Bundle ID heuristic (e.g. com.company.app)
     if (/^[a-zA-Z][a-zA-Z0-9-]*(\.[a-zA-Z0-9-]+){2,}$/.test(text)) {
       return { type: 'bundle', bundleId: text, country: null };
     }
 
-    // Otherwise keyword search
     return { type: 'search', term: text, country: null };
   }
 
   global.ASRVRegions = {
     REGIONS,
     REGION_MAP,
+    COMPARE_REGION_CODES,
+    FALLBACK_FX_USD,
     getRegion,
     parseAppStoreInput
   };
